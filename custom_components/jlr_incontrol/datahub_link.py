@@ -205,6 +205,10 @@ class _Login:
     own_id: bool
     label: str
     port: int = BROKER_PORT
+    # Whether the broker is asked to hold what is sent while we are away. Only
+    # with an id that is the same next time: kept under one of our own, unique
+    # to each connection, a session would never be come back to.
+    keep_session: bool = False
 
     def client_id(self, entry_id: str, started: float) -> str:
         """The username itself, or an id of our own unique to this session."""
@@ -844,6 +848,10 @@ class DataHubLink:
         self.forbidden: dict[str, list[str]] = {}
         self.stats: dict[str, Any] = {
             "sessions": 0,
+            # Sessions the broker had kept from the one before, with whatever
+            # was sent in between, and the QoS it gave each topic of the last.
+            "resumed": 0,
+            "granted_qos": None,
             "messages": 0,
             # Messages that moved a car's last report forward, after its first
             # full snapshot. Only these show the stream is ahead of REST;
@@ -1934,6 +1942,8 @@ class DataHubLink:
                                 self._on_subscribed, host, login, shape, topics
                             ),
                             on_refused=self._on_refused,
+                            on_granted=self._on_granted,
+                            keep_session=login.keep_session,
                             max_seconds=SESSION_SECONDS,
                         )
                         # The reason as well as the time, which has connecting
@@ -2119,7 +2129,8 @@ class DataHubLink:
         generates. The portal shows the username in capitals — but it shows
         that whole panel in capitals, the broker's hostname included — and AWS
         IoT policies commonly tie the client id to the identity. So four
-        combinations, then the other port AWS IoT accepts a password on, each
+        combinations, the first of them with and without a kept session, then
+        the other port AWS IoT accepts a password on, each
         tried once until one works, after which only that one is used. The
         client id as both username and MQTT client id is the one that worked
         in November 2026, and leads.
@@ -2129,11 +2140,23 @@ class DataHubLink:
         if self._accepted is not None:
             return [self._accepted]
         issued = self.client.client_id
-        # The one JLR's broker was measured to accept goes first. Second, it
+        # The one JLR's broker was measured to accept goes first. Later, it
         # cost a refused connection on every restart, since what worked is
         # only remembered for as long as Home Assistant is running.
         logins = [
-            _Login(issued, own_id=True, label="username as issued, as client id"),
+            _Login(
+                issued,
+                own_id=True,
+                label="username as issued, as client id",
+                keep_session=True,
+            ),
+            # The same without: this login is the one that works, and is not
+            # to be lost to a broker that will not keep a session for it.
+            _Login(
+                issued,
+                own_id=True,
+                label="username as issued, as client id, clean session",
+            ),
             _Login(issued, own_id=False, label="username as issued"),
         ]
         if issued.upper() != issued:
@@ -2184,6 +2207,11 @@ class DataHubLink:
         self.stats["sessions"] += 1
         self._set_connected(True)
 
+    def _on_granted(self, resumed: bool, qos: list[int]) -> None:
+        """What the broker made of QoS 1 and a kept session, for diagnostics."""
+        self.stats["resumed"] += resumed
+        self.stats["granted_qos"] = qos
+
     def _on_refused(self, refused: list[str]) -> None:
         """Filters the broker turned down while keeping the connection.
 
@@ -2202,6 +2230,10 @@ class DataHubLink:
         # account/{account}/vehicles/{vin}/{category}
         parts = topic.split("/")
         vin = parts[3] if len(parts) > 3 and parts[2] == "vehicles" else None
+        if vin is not None and self.vehicles and vin not in self.vehicles:
+            # A session the broker kept still has the topics of a car since
+            # taken off the link, and would bring it back.
+            return
         try:
             decoded = json.loads(payload)
         except ValueError:

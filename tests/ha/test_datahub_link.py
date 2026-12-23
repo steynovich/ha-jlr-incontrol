@@ -659,7 +659,7 @@ class TestTheLoop:
         # Bad credentials are bad on both brokers; trying the second host would
         # only add to the refusals JLR see.
         link, pause = bare_link(hass, linked, 1)
-        broker.sessions += [([], MqttRefused(5))] + [([], MqttDropped(LOGIN_STAGE))] * 4
+        broker.sessions += [([], MqttRefused(5))] + [([], MqttDropped(LOGIN_STAGE))] * 5
         await run(link)
         seen = [
             (c["host"], c["port"], c["username"], c["client_id"]) for c in broker.calls
@@ -667,11 +667,15 @@ class TestTheLoop:
         assert {host for host, _, _, _ in seen} == {datahub_link.BROKERS[0]}
         assert [(port, user, cid == user) for _, port, user, cid in seen] == [
             (8883, "dsas-0123456789ab", True),
+            (8883, "dsas-0123456789ab", True),
             (8883, "dsas-0123456789ab", False),
             (8883, "DSAS-0123456789AB", False),
             (8883, "DSAS-0123456789AB", True),
             (443, "dsas-0123456789ab", False),
         ]
+        # A session is kept only under an id that is the same next time, and
+        # the login known to work is tried without one as well.
+        assert [c["keep_session"] for c in broker.calls] == [True] + [False] * 5
         assert "443" in link.stats["last_rejection"]
         # Then the stream is left for hours, not minutes: the next wait is
         # the hourly status, with the stream not due again until much later.
@@ -687,18 +691,59 @@ class TestTheLoop:
         link, _ = bare_link(hass, linked, 2)
         broker.sessions += [
             ([], MqttDropped(LOGIN_STAGE)),
+            ([], MqttDropped(LOGIN_STAGE)),
             ([], "time limit"),
             ([], "time limit"),
         ]
         await run(link)
-        assert len(broker.calls) == 3
-        # The first way refused, the second worked, and the second is the
+        assert len(broker.calls) == 4
+        # The first two ways refused, the third worked, and the third is the
         # only one asked again.
-        assert broker.calls[0]["client_id"] == broker.calls[0]["username"]
-        assert broker.calls[1]["client_id"] != broker.calls[1]["username"]
+        assert broker.calls[1]["client_id"] == broker.calls[1]["username"]
         assert broker.calls[2]["client_id"] != broker.calls[2]["username"]
+        assert broker.calls[3]["client_id"] != broker.calls[3]["username"]
         diagnostics = link.diagnostics()
         assert diagnostics["login"] == "username as issued"
+
+    async def test_a_broker_that_keeps_no_session_still_streams(
+        self, hass: HomeAssistant, linked: MockConfigEntry, hub: Doubles, broker: Broker
+    ) -> None:
+        link, _ = bare_link(hass, linked, 2)
+        broker.sessions += [
+            ([], MqttDropped(LOGIN_STAGE)),
+            ([], "time limit"),
+            ([], "time limit"),
+        ]
+        await run(link)
+        assert [c["keep_session"] for c in broker.calls] == [True, False, False]
+        assert {c["client_id"] for c in broker.calls} == {"dsas-0123456789ab"}
+
+    async def test_what_the_broker_grants_is_in_diagnostics(
+        self, hass: HomeAssistant, linked: MockConfigEntry, hub: Doubles, broker: Broker
+    ) -> None:
+        link, _ = bare_link(hass, linked, 1)
+        broker.sessions.append(([], "time limit"))
+        await run(link)
+        assert link.diagnostics()["stats"]["granted_qos"] is None
+        granted = broker.calls[0]["on_granted"]
+        granted(False, [1, 1])
+        granted(True, [1, 0])
+        stats = link.diagnostics()["stats"]
+        assert (stats["resumed"], stats["granted_qos"]) == (1, [1, 0])
+
+    async def test_a_kept_session_does_not_bring_back_a_car_taken_off(
+        self, hass: HomeAssistant, linked: MockConfigEntry, hub: Doubles
+    ) -> None:
+        seen: list[str] = []
+        link = DataHubLink(
+            hass, linked, on_status=lambda vin, *_, **__: seen.append(vin)
+        )
+        gone = f"account/acct-1/vehicles/{SOLD}/status"
+        name = "Vehicle.Powertrain.FuelSystem.RelativeLevel"
+        link._on_message(gone, message(name, "2026-11-07T10:00:00Z", 7))
+        assert SOLD not in link.signals
+        assert SOLD not in link.reports
+        assert seen == []
 
     async def test_the_login_jlr_accept_is_tried_first(
         self, hass: HomeAssistant, linked: MockConfigEntry, hub: Doubles, broker: Broker
@@ -3340,7 +3385,7 @@ class TestJourneys:
         # Two cars. The second's fix arrives four minutes into the first's
         # wait; read with the first, it would have had one minute, not five.
         link = DataHubLink(hass, linked, on_position=lambda *_: None)
-        hub.datahub.tokens.vehicles = [KEPT, SOLD]
+        link.vehicles = hub.datahub.tokens.vehicles = [KEPT, SOLD]
         time_of = clock(link)
         read: list[tuple[float, set[str]]] = []
         reading = link._async_read_journeys
