@@ -1400,6 +1400,39 @@ class TestStreamedRanges:
         assert shown() == ("579.4", "72")
         assert link.reports[KEPT].minute == 10
 
+    async def test_diagnostics_list_the_charging_rates_as_they_came(
+        self, hass: HomeAssistant, linked: MockConfigEntry, hub: Doubles
+    ) -> None:
+        # Two figures for one time, of which only the last is held.
+        name = "Vehicle.Powertrain.TractionBattery.Charging.ChargeRate"
+        link, _ = await self._link(hass, linked, hub)
+        for figure in (20, 12):
+            link._on_message(
+                EV_TOPIC, in_unit(name, "2026-11-07T10:00:00Z", figure, "km")
+            )
+        moment = datahub_link._parse_time("2026-11-07T10:00:00Z")
+        link._merge(
+            KEPT,
+            {
+                "timestamp": "2026-11-07T10:00:00Z",
+                "Vehicle": {
+                    "Powertrain": {
+                        "TractionBattery": {"Charging": {"ChargeRate": "20"}}
+                    }
+                },
+            },
+            battery=True,
+        )
+        (car,) = link.diagnostics()["vehicles"].values()
+        assert car["charge_rate_reports"][name] == {
+            "streamed": [(moment, 20.0, "km"), (moment, 12.0, "km")],
+            "read": [(moment, 20.0, None)],
+        }
+        for _ in range(20):
+            link._on_message(EV_TOPIC, in_unit(name, "2026-11-07T10:05:00Z", 12, "km"))
+        (car,) = link.diagnostics()["vehicles"].values()
+        assert len(car["charge_rate_reports"][name]["streamed"]) == 8
+
     async def test_ranges_rest_sends_as_text_are_read(
         self, hass: HomeAssistant, linked: MockConfigEntry, hub: Doubles
     ) -> None:

@@ -101,6 +101,9 @@ then only the normal reads are shown. So for a while after a restart the ranges 
 60 minutes rather than live. Diagnostics list the unit found for each range under `range_units`;
 `unknown` means no read has caught up with a streamed report yet.
 
+Diagnostics also list the last charging rates under `charge_rate_reports`, streamed and read, each with
+the car's time and the unit it was labelled with.
+
 In 3.0.3 itself a car whose reads send these figures as text lost them instead: total, battery and
 fuel range and distance to service all read unknown. Versions after it read them.
 

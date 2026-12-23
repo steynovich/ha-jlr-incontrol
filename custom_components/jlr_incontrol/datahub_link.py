@@ -497,6 +497,14 @@ _UNIT_METRES = {
     **dict.fromkeys(("mi", "mile", "miles"), _KM_PER_MILE * 1000),
 }
 _MILE_METRES = _KM_PER_MILE * 1000
+# Listed in diagnostics as they came. A Range Rover Sport PHEV's charging rate
+# fell with each streamed report to about its figure in miles, and rose again
+# with each read; which figures the stream sent was nowhere to be seen (#75).
+_CHARGE_RATES = (
+    "Vehicle.Powertrain.TractionBattery.Charging.ChargeRate",
+    "Vehicle.Powertrain.TractionBattery.Charging.StateOfChargeRate",
+)
+_RATES_LISTED = 8
 _UNCONVERTIBLE = object()
 
 # The odometer is the exception: its unit on the stream cannot be read from
@@ -831,6 +839,8 @@ class DataHubLink:
         # Each car's distances, as streamed and as read, and which unit the
         # stream turns out to send them in.
         self._ranges: dict[str, dict[str, RangeLog]] = {}
+        # By car and signal, then "streamed" or "read": time, figure and unit.
+        self._charge_rates: dict[str, dict[str, dict[str, list[Any]]]] = {}
         self._status_refused: set[str] = set()
         self._ev_due: dict[str, float] = {}
         # Consecutive transient failures per car, so a permanent one is said
@@ -1623,6 +1633,7 @@ class DataHubLink:
                 self._range(vin, name).read(snapshot, _finite(value))
                 self._show_range(vin, name)
                 continue
+            self._list_charge_rate(vin, name, "read", snapshot, value)
             held = signals.get(name, {})
             seen = held.get("time")
             # A value stamped later than this answer is newer.
@@ -2056,6 +2067,10 @@ class DataHubLink:
                 else:
                     self.stats["unconverted"] += 1
                 continue
+            # Late or not, and before any other figure of its time replaces it.
+            self._list_charge_rate(
+                vin, name, "streamed", when, item.get("value"), item.get("unit")
+            )
             held = self.signals.get(vin, {}).get(name, {}).get("time")
             if held and (when is None or when < held):
                 # Delivered late: JLR send out of order. An "unlocked" from
@@ -2154,6 +2169,23 @@ class DataHubLink:
             self._emit(vin)
             if moved:
                 self._emit_position(vin)
+
+    def _list_charge_rate(
+        self,
+        vin: str,
+        name: str,
+        source: str,
+        when: datetime | None,
+        value: Any,
+        unit: Any = None,
+    ) -> None:
+        """Keep a charging rate as it came, for diagnostics only."""
+        if name not in _CHARGE_RATES:
+            return
+        kinds = self._charge_rates.setdefault(vin, {}).setdefault(name, {})
+        listed = kinds.setdefault(source, [])
+        listed.append((when, _finite(value), str(unit) if unit else None))
+        del listed[:-_RATES_LISTED]
 
     def _range(self, vin: str, name: str) -> RangeLog:
         return self._ranges.setdefault(vin, {}).setdefault(name, RangeLog())
@@ -2280,6 +2312,13 @@ class DataHubLink:
                         ]
                         for name, log in sorted(self._ranges.get(vin, {}).items())
                         if log.in_miles is not None or log.unsettled
+                    },
+                    # The last charging rates as they came, oldest first.
+                    "charge_rate_reports": {
+                        name: {source: list(came) for source, came in kinds.items()}
+                        for name, kinds in sorted(
+                            self._charge_rates.get(vin, {}).items()
+                        )
                     },
                     # The latest fix's time on its own key: under the signal
                     # names it is redacted with the coordinates it belongs to.
