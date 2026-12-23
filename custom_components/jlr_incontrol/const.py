@@ -118,6 +118,10 @@ PRESSURE_UNIT_PSI = "psi"
 OPT_UNSETTLED_MINUTES = "unsettled_minutes"
 UNSETTLED_MINUTES_DEFAULT = 30
 UNSETTLED_MINUTES_CHOICES = (0, 15, 30, 60, 120)
+# Off to find out whether a wrong reading comes from the stream: it has sent
+# odometers in metres (#62) and ranges in miles (#75), both labelled km.
+OPT_USE_STREAM = "use_stream"
+USE_STREAM_DEFAULT = True
 
 # ---- Snapshots caught mid-use ----
 # A snapshot taken while somebody still has the key in the car is a photograph

@@ -25,6 +25,7 @@ pytest.importorskip("pytest_homeassistant_custom_component")
 
 from doubles import KEPT, SOLD, Doubles, FakeDataHub  # noqa: E402
 from homeassistant.core import HomeAssistant  # noqa: E402
+from homeassistant.helpers import entity_registry as er  # noqa: E402
 from homeassistant.helpers import issue_registry as ir  # noqa: E402
 from pytest_homeassistant_custom_component.common import (  # noqa: E402
     MockConfigEntry,
@@ -4182,3 +4183,95 @@ class TestTheNewerReadingWins:
         assert link.signals[KEPT][shown]["beside"] == 66
         link._on_message(EV_TOPIC, message(current, "2026-11-07T11:00:00Z", 80))
         assert link.signals[KEPT][shown]["beside"] == 66
+
+
+class TestTheStreamSwitchedOffByTheOwner:
+    """The option for telling whether a wrong reading is the stream's."""
+
+    FUEL = "Vehicle.Powertrain.FuelSystem.RelativeLevel"
+
+    @staticmethod
+    async def _choose(hass: HomeAssistant, entry: MockConfigEntry, on: bool) -> None:
+        options = hass.config_entries.options
+        result = await options.async_init(entry.entry_id)
+        result = await options.async_configure(
+            result["flow_id"], {"next_step_id": "settings"}
+        )
+        await options.async_configure(result["flow_id"], {"use_stream": on})
+        await hass.async_block_till_done()
+
+    @staticmethod
+    def _fuel(entry: MockConfigEntry) -> str:
+        vehicle = entry.runtime_data.data["vehicles"][KEPT]
+        return str(vehicle["status"]["FUEL_LEVEL_PERC"])
+
+    @staticmethod
+    def _shown(hass: HomeAssistant) -> str:
+        entity_id = er.async_get(hass).async_get_entity_id(
+            "binary_sensor", DOMAIN, f"{KEPT}_datahub_stream"
+        )
+        assert entity_id is not None
+        state = hass.states.get(entity_id)
+        assert state is not None
+        return state.state
+
+    async def test_nothing_it_sent_stays_and_it_is_not_asked_for_again(
+        self, hass: HomeAssistant, linked: MockConfigEntry, hub: Doubles, broker: Broker
+    ) -> None:
+        broker.hold = asyncio.Event()
+        sent = message(self.FUEL, "2099-01-01T00:00:00Z", 7)
+        broker.sessions.append(([(TOPIC, sent)], "time limit"))
+        assert await hass.config_entries.async_setup(linked.entry_id)
+        await hass.async_block_till_done()
+        await broker.opened.wait()
+        await hass.async_block_till_done()
+        assert self._fuel(linked) == "7"
+        assert self._shown(hass) == "on"
+        sessions = len(broker.calls)
+
+        await self._choose(hass, linked, False)
+        # The read's own figure, though the streamed one was stamped later.
+        assert self._fuel(linked) == "42"
+        assert self._shown(hass) == "off"
+        assert "status" in hub.datahub.calls
+        assert "stream token" not in hub.datahub.calls
+        assert len(broker.calls) == sessions
+        link = linked.runtime_data.datahub
+        assert link._status_interval() == datahub_link.STATUS_INTERVAL_UNPROVEN
+        found = link.diagnostics()
+        assert found["stream_disabled_by_user"] is True
+        assert found["stream_enabled"] is None
+
+        await self._choose(hass, linked, True)
+        assert "stream token" in hub.datahub.calls
+        assert len(broker.calls) == sessions + 1
+        found = linked.runtime_data.datahub.diagnostics()
+        assert found["stream_disabled_by_user"] is False
+        assert await hass.config_entries.async_unload(linked.entry_id)
+
+    async def test_the_repair_about_jlrs_own_switch_goes(
+        self, hass: HomeAssistant, linked: MockConfigEntry, hub: Doubles, broker: Broker
+    ) -> None:
+        issue_id = f"datahub_stream_off_{linked.entry_id}"
+        link, _ = bare_link(hass, linked, 1)
+        hub.datahub.stream_result = DataHubForbidden("not enabled")
+        await link._async_stream_once()
+        assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is not None
+
+        hass.config_entries.async_update_entry(linked, options={"use_stream": False})
+        assert await hass.config_entries.async_setup(linked.entry_id)
+        await hass.async_block_till_done()
+        assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is None
+        assert await hass.config_entries.async_unload(linked.entry_id)
+
+    async def test_starting_twice_reads_once(
+        self, hass: HomeAssistant, linked: MockConfigEntry, hub: Doubles, broker: Broker
+    ) -> None:
+        # Setup starts the link early and again once the platforms are up. Told
+        # by the stream's task, which is never made here, the second start ran
+        # a second set of reads beside the first.
+        hass.config_entries.async_update_entry(linked, options={"use_stream": False})
+        assert await hass.config_entries.async_setup(linked.entry_id)
+        await hass.async_block_till_done()
+        assert hub.datahub.calls.count("status") == 1
+        assert await hass.config_entries.async_unload(linked.entry_id)

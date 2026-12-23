@@ -28,6 +28,7 @@ from homeassistant.config_entries import (
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import (
+    BooleanSelector,
     SelectSelector,
     SelectSelectorConfig,
     SelectSelectorMode,
@@ -50,12 +51,14 @@ from .const import (
     OPT_DISTANCE_UNIT,
     OPT_PRESSURE_UNIT,
     OPT_UNSETTLED_MINUTES,
+    OPT_USE_STREAM,
     PRESSURE_UNIT_BAR,
     PRESSURE_UNIT_DEFAULT,
     PRESSURE_UNIT_KPA,
     PRESSURE_UNIT_PSI,
     UNSETTLED_MINUTES_CHOICES,
     UNSETTLED_MINUTES_DEFAULT,
+    USE_STREAM_DEFAULT,
 )
 from .datahub import (
     PORTAL_URL,
@@ -135,6 +138,7 @@ OPTIONS_SCHEMA = vol.Schema(
                 mode=SelectSelectorMode.DROPDOWN,
             )
         ),
+        vol.Optional(OPT_USE_STREAM, default=USE_STREAM_DEFAULT): BooleanSelector(),
     }
 )
 
@@ -445,7 +449,7 @@ class JlrOptionsFlowHandler(OptionsFlowWithReload):
     async def async_step_settings(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Manage unit options."""
+        """The units, and how the car is read."""
         if user_input is not None:
             return self.async_create_entry(title="", data=user_input)
 
@@ -462,6 +466,7 @@ class JlrOptionsFlowHandler(OptionsFlowWithReload):
                 OPT_UNSETTLED_MINUTES: str(
                     options.get(OPT_UNSETTLED_MINUTES, UNSETTLED_MINUTES_DEFAULT)
                 ),
+                OPT_USE_STREAM: options.get(OPT_USE_STREAM, USE_STREAM_DEFAULT),
             },
         )
         return self.async_show_form(step_id="settings", data_schema=schema)

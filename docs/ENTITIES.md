@@ -258,6 +258,7 @@ The two Data Hub entities are diagnostics about the link itself. **Last report
 hourly status snapshot and every signal the stream delivers. **Data Hub stream** is on while the
 stream is connected; it is one connection for the account, so every linked car shows the same. It
 stays on through the hourly renewal of the session, and goes off if that renewal fails.
+It is also off while **Use the live stream** is switched off in the options.
 
 ## Other platforms
 

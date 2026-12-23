@@ -121,6 +121,17 @@ Some cars stream the charging rate twice in one report, in km per hour and again
 Versions after it keep the km one. If the car corrects a rate within one report and one of the new
 figures is the same as before, the wrong one of the two can show until the next report.
 
+## "Is a wrong reading coming from the stream?"
+
+JLR's stream and their normal reads do not always agree. To find out which one a wrong reading comes
+from, turn off **Use the live stream** under **Settings → Devices & Services → Jaguar Land Rover
+InControl → Configure → Units and readings**. Saving reloads the integration, which drops everything
+the stream sent and reads each car afresh. If the reading is still wrong, it did not come from the stream.
+
+While it is off the cars are read every 15 minutes, journeys every six hours, and the **Data Hub
+stream** sensor is off, so an automation that warns about that sensor will fire. It stays off, through
+restarts too, until you turn it on again. Diagnostics say `stream_disabled_by_user: true`.
+
 ## "Distances are in miles, or a unit I changed goes back"
 
 Before 1.8.0 every distance sensor was created in miles whatever your unit system, and a unit

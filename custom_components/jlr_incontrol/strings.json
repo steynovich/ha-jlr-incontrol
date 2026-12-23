@@ -48,10 +48,12 @@
         "data": {
           "distance_unit": "Distance unit",
           "pressure_unit": "Pressure unit",
-          "unsettled_minutes": "Withhold door, window and lock readings after"
+          "unsettled_minutes": "Withhold door, window and lock readings after",
+          "use_stream": "Use the live stream"
         },
         "data_description": {
-          "unsettled_minutes": "When a car is caught mid-use — the key still in it, the alarm not yet armed — the doors and windows in that snapshot are where they were at that moment, not where the car was left. If no newer reading arrives within this long, those sensors report unknown instead of a figure that is probably wrong. Everything else keeps its last value."
+          "unsettled_minutes": "When a car is caught mid-use — the key still in it, the alarm not yet armed — the doors and windows in that snapshot are where they were at that moment, not where the car was left. If no newer reading arrives within this long, those sensors report unknown instead of a figure that is probably wrong. Everything else keeps its last value.",
+          "use_stream": "Turn this off to check whether a wrong reading comes from JLR's stream. Your cars are then read every 15 minutes instead of updating as they report. It stays off until you turn it on again."
         }
       },
       "datahub": {

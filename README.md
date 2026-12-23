@@ -134,6 +134,7 @@ The two unit settings are purely about display; neither changes what is fetched 
 | --- | --- | --- | --- |
 | Distance unit | Use Home Assistant default / Miles / Kilometres | Use Home Assistant default | Forces distance sensors (odometer, ranges, distance to service) to one unit instead of following your Home Assistant unit system. |
 | Pressure unit | Use Home Assistant default / kPa / bar / psi | Use Home Assistant default | The same for the four tyre pressure sensors. JLR report kPa; the other two are converted. |
+| Use the live stream | On / Off | On | Off is for finding out whether a wrong reading comes from JLR's stream: the cars are then read every 15 minutes instead. It stays off until you turn it on again. See [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md#is-a-wrong-reading-coming-from-the-stream). |
 
 Choosing a unit applies it to every sensor of that kind at the moment you save. After that, a
 unit you set on one sensor in its own settings is kept through restarts and updates, and going

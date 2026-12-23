@@ -162,7 +162,10 @@ data.jlr.com.
   session that ended any other way it waits at least 30 seconds, and backs off to 15 minutes when
   connections keep failing. A broker that does not confirm the subscription within 30 seconds counts
   as a failed connection. If the broker
-  turns every way of logging in down, it waits six hours before asking again.
+  turns every way of logging in down, it waits six hours before asking again. **Use the live
+  stream** under **Configure → Units and readings** turns it off altogether: no connection, no
+  stream sign-in and no hourly check. Status, charge and location are then read every 15 minutes,
+  and journeys every six hours, as it is the stream that says a trip has ended.
 
 ## What JLR's docs get wrong
 
@@ -262,7 +265,9 @@ Also measured:
   a car's location is refused because it is not declared, a car's readings are refused because it or its data
   categories are not selected on the client, and the certificate has under 30 days left. Each one
   goes away by itself once it is put right.
-- **Data Hub stream stays off**: Home Assistant says so under **Settings → Repairs**. Check
+- **Data Hub stream stays off**: first check **Use the live stream** is on under **Configure →
+  Units and readings**; diagnostics show `stream_disabled_by_user: true` when it is not, and there
+  is no repair for that. Otherwise Home Assistant says so under **Settings → Repairs**. Check
   **Toggle your stream** is on at data.jlr.com. With it off the link reads status every 15 minutes
   and asks about the stream again each hour; `stream_enabled: false` in diagnostics
   means exactly this. If it is on, diagnostics show `last_rejection`: which way of logging in was

@@ -60,6 +60,8 @@ from .const import (
     ISSUE_DATAHUB_LOCATION_REFUSED,
     ISSUE_DATAHUB_STATUS_REFUSED,
     ISSUE_DATAHUB_STREAM_OFF,
+    OPT_USE_STREAM,
+    USE_STREAM_DEFAULT,
 )
 from .datahub import (
     DataHubAuthError,
@@ -797,6 +799,10 @@ class DataHubLink:
 
         self.connected = False
         self.signed_out = False
+        # The owner's own choice, in the options. Read once: saving the options
+        # reloads the entry, which also drops every streamed value, so what is
+        # shown with the stream off cannot have come from it.
+        self._use_stream = bool(entry.options.get(OPT_USE_STREAM, USE_STREAM_DEFAULT))
         # None until the stream has been tried; False when the portal has not
         # had it switched on, which is a setting the owner can change.
         self.stream_enabled: bool | None = None
@@ -928,17 +934,24 @@ class DataHubLink:
 
     @callback
     def async_start(self) -> None:
-        """Start the status timer and the stream. Returns at once.
+        """Start the status timer, and the stream if wanted. Returns at once.
 
         Safe to call twice: the second call finds both running and leaves
         them alone, so setup can start it early when it is the status source
         and again unconditionally once the platforms are up.
         """
-        if self._task is not None:
+        if self._status_task is not None:
             return
         self._status_task = self.entry.async_create_background_task(
             self.hass, self._async_status_loop(), f"{DOMAIN} data hub status"
         )
+        if not self._use_stream:
+            # Not asked about hourly either. The repair says to switch it on at
+            # JLR, which is no use to an owner who switched it off here.
+            ir.async_delete_issue(
+                self.hass, DOMAIN, f"{ISSUE_DATAHUB_STREAM_OFF}_{self.entry.entry_id}"
+            )
+            return
         self._task = self.entry.async_create_background_task(
             self.hass, self._async_stream_after_first_read(), f"{DOMAIN} data hub"
         )
@@ -2485,6 +2498,9 @@ class DataHubLink:
             "connected": self.connected,
             "signed_out": self.signed_out,
             "stream_enabled": self.stream_enabled,
+            # Apart from the line above, which is what JLR allow, so that a
+            # stream switched off on purpose is not read as a fault.
+            "stream_disabled_by_user": not self._use_stream,
             "healthy": self.healthy,
             "location": {vehicle_label(v): a for v, a in self.location.items()},
             "ev": {vehicle_label(v): a for v, a in self.ev.items()},
