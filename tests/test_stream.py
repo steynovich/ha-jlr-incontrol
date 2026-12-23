@@ -189,6 +189,11 @@ class TestTheWireFormat:
         assert b"\x00\x04MQTT\x04\xc2\x00\x3c" in packet
         assert packet.endswith(b"\x00\x03cid\x00\x04user\x00\x04pass")
 
+    def test_a_kept_session_differs_only_in_its_flag(self) -> None:
+        clean = connect_packet("cid", "user", "pass", 60)
+        kept = connect_packet("cid", "user", "pass", 60, keep_session=True)
+        assert kept == clean.replace(b"MQTT\x04\xc2", b"MQTT\x04\xc0")
+
     def test_a_long_password_gets_a_multi_byte_length(self) -> None:
         # A JWT is well over 127 bytes; a one-byte length would truncate it.
         packet = connect_packet("c", "u", "p" * 1200, 60)
@@ -202,12 +207,12 @@ class TestTheWireFormat:
             shift += 7
         assert size == len(packet) - i
 
-    def test_subscribe_asks_for_qos_0(self) -> None:
+    def test_subscribe_asks_for_qos_1(self) -> None:
         packet = subscribe_packet(
             1, ["account/a/vehicles/V/#", "account/a/vehicles/W/#"]
         )
         assert packet[0] == 0x82
-        assert packet.endswith(b"V/#\x00\x00\x16account/a/vehicles/W/#\x00")
+        assert packet.endswith(b"V/#\x01\x00\x16account/a/vehicles/W/#\x01")
 
     def test_a_qos_1_publish_has_a_packet_id(self) -> None:
         raw = publish("t", b"{}", packet_id=7)
@@ -240,6 +245,32 @@ class TestASession:
         kinds = [k for k, _ in broker.received]
         assert kinds == [0x10, 0x82, 0x40]
         assert broker.received[2][1] == struct.pack("!H", 9)
+
+    async def test_a_kept_session_delivers_what_was_missed_first(self) -> None:
+        # The broker may send what it held before it confirms the subscription.
+        granted: list[object] = []
+
+        async def script(r: asyncio.StreamReader, w: asyncio.StreamWriter) -> None:
+            await broker.take(r)
+            w.write(bytes([0x20, 2, 1, 0]))
+            w.write(publish("account/a/vehicles/V/status", b'{"name":"held"}', 4))
+            await broker.take(r)
+            assert (await broker.take(r))[1] == struct.pack("!H", 4)
+            w.write(bytes([0x90, 5, 0, 1, 1, 0x80, 0]))
+            await w.drain()
+
+        broker = Broker(script)
+        async with broker:
+            reason, messages = await session(
+                broker,
+                topics=["a/status", "a/ev", "b/status"],
+                keep_session=True,
+                on_granted=lambda *said: granted.append(said),
+            )
+        assert reason == "closed by broker"
+        assert [p for _, p in messages] == [b'{"name":"held"}']
+        # The filter refused is not among those granted.
+        assert granted == [(True, [1, 0])]
 
     async def test_a_refusal_says_which(self) -> None:
         async def script(r: asyncio.StreamReader, w: asyncio.StreamWriter) -> None:

@@ -160,7 +160,11 @@ data.jlr.com.
   JLR send no position while the car is being driven, matching their own app, which hides it. JLR end each session at an hour;
   the integration closes it at 55 minutes on its own schedule and reconnects at once. After a
   session that ended any other way it waits at least 30 seconds, and backs off to 15 minutes when
-  connections keep failing. A broker that does not confirm the subscription within 30 seconds counts
+  connections keep failing. It asks for each message at QoS 1 and for the broker to keep its
+  session, so that what a car sends during a short outage or a restart can arrive on reconnecting
+  instead of being lost. Whether it does is JLR's to grant: their guide says every message is QoS 0,
+  while [evcc](https://github.com/evcc-io/evcc/pull/37252) saw QoS 1 granted and sessions resumed. Diagnostics show under `stats` how many sessions were `resumed` and the `granted_qos` of each
+  topic. A broker that does not confirm the subscription within 30 seconds counts
   as a failed connection. If the broker
   turns every way of logging in down, it waits six hours before asking again.
 
@@ -267,8 +271,9 @@ Also measured:
   and asks about the stream again each hour; `stream_enabled: false` in diagnostics
   means exactly this. If it is on, diagnostics show `last_rejection`: which way of logging in was
   tried last and where the broker hung up (before the login was accepted, or before the
-  subscription was confirmed). Until one works the link tries five, once each: the username as
-  issued and in capitals, each with its own client id and as the client id, then port 443. Once a
+  subscription was confirmed). Until one works the link tries six, once each: the username as
+  issued and in capitals, each with its own client id and as the client id (the first of these with
+  and without a kept session), then port 443. Once a
   login is accepted it keeps it, and tries the topic layouts once each: status and position per car
   with EV for cars that have it, status and position, status with EV, status alone, every category
   per car, each car with no category, the whole account, the account id in capitals, and the first

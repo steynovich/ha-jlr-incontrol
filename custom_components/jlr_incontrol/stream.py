@@ -2,8 +2,11 @@
 
 Written here rather than taken from paho-mqtt because what the stream needs is
 small and fixed: connect with a username and password, subscribe once, receive
-QoS 0 publishes, answer keepalive. The broker downgrades anything else to QoS 0
-regardless. paho would add a requirement to install, a thread of its own per
+and acknowledge publishes, answer keepalive. It asks for QoS 1, which with a
+session the broker keeps is what has it hold messages sent while we were away.
+JLR's guide says anything above QoS 0 is downgraded, and evcc saw QoS 1 granted
+and sessions resumed, so what the broker grants is reported; a downgrade costs
+nothing. paho would add a requirement to install, a thread of its own per
 connection, and a callback API to marshal back onto the event loop — all for
 the parts of MQTT this never uses.
 
@@ -106,18 +109,24 @@ def _packet(kind: int, body: bytes) -> bytes:
 
 
 def connect_packet(
-    client_id: str, username: str, password: str, keepalive: int
+    client_id: str,
+    username: str,
+    password: str,
+    keepalive: int,
+    *,
+    keep_session: bool = False,
 ) -> bytes:
-    """CONNECT with a clean session and a username and password."""
-    variable = _string("MQTT") + bytes([4, 0xC2]) + struct.pack("!H", keepalive)
+    """CONNECT with a username and password, and a clean session unless kept."""
+    flags = 0xC0 if keep_session else 0xC2
+    variable = _string("MQTT") + bytes([4, flags]) + struct.pack("!H", keepalive)
     return _packet(
         CONNECT, variable + _string(client_id) + _string(username) + _string(password)
     )
 
 
 def subscribe_packet(packet_id: int, topics: Sequence[str]) -> bytes:
-    """SUBSCRIBE to topic filters, all at QoS 0."""
-    filters = b"".join(_string(topic) + b"\x00" for topic in topics)
+    """SUBSCRIBE to topic filters, all at QoS 1."""
+    filters = b"".join(_string(topic) + b"\x01" for topic in topics)
     return _packet(SUBSCRIBE, struct.pack("!H", packet_id) + filters)
 
 
@@ -161,6 +170,8 @@ async def run_session(
     on_message: Callable[[str, bytes], None],
     on_subscribed: Callable[[], None] | None = None,
     on_refused: Callable[[list[str]], None] | None = None,
+    on_granted: Callable[[bool, list[int]], None] | None = None,
+    keep_session: bool = False,
     keepalive: float = 60,
     max_seconds: float | None = None,
 ) -> str:
@@ -169,6 +180,12 @@ async def run_session(
     Returns why it ended when that was expected (the time limit, or the broker
     closing a healthy connection, which is how the stream's one-hour cap and
     token expiry arrive). Raises for anything that is a fault.
+
+    ``keep_session`` asks the broker to keep the subscriptions, and what is
+    published to them, for the next connection with this client id. Those
+    messages can come before the subscription is confirmed again.
+    ``on_granted`` is told whether it had kept one, and the QoS it gave each
+    filter it took.
     """
     try:
         reader, writer = await asyncio.wait_for(
@@ -193,7 +210,13 @@ async def run_session(
     stage = LOGIN_STAGE
     try:
         writer.write(
-            connect_packet(client_id, username, password, max(1, round(keepalive)))
+            connect_packet(
+                client_id,
+                username,
+                password,
+                max(1, round(keepalive)),
+                keep_session=keep_session,
+            )
         )
         await writer.drain()
         kind, body = await asyncio.wait_for(
@@ -203,6 +226,7 @@ async def run_session(
             raise MqttError("no CONNACK")
         if body[1]:
             raise MqttRefused(body[1])
+        resumed = bool(body[0] & 0x01)
 
         stage = SUBSCRIPTION_STAGE
         writer.write(subscribe_packet(1, topics))
@@ -262,6 +286,8 @@ async def run_session(
                     raise MqttRejected("subscription refused")
                 subscribed = True
                 stage = ""
+                if on_granted:
+                    on_granted(resumed, [code for code in body[2:] if code != 0x80])
                 if on_subscribed:
                     on_subscribed()
                 # One code per filter, in the order asked.
